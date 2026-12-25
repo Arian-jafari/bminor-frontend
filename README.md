@@ -65,3 +65,10 @@ Samples are under `tests/valid/` and `tests/invalid/`.
 - `docs/semantics.md` — Phase 2 rules, query formats, and limitations
 
 Check `[ASSUMPTION]` markers in the docs before the demo.
+## Clean build
+
+```bash
+rm -rf build
+cmake -S . -B build
+cmake --build build
+```
