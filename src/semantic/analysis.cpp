@@ -62,6 +62,32 @@ bool scalar(const std::string& type) {
   return type == "integer" || type == "boolean" || type == "char" || type == "string";
 }
 
+struct Initialization {
+  std::set<SymbolId> whole;
+  std::set<std::pair<SymbolId, std::string>> elements;
+
+  void intersect(const Initialization& other) {
+    for (auto it = elements.begin(); it != elements.end();) {
+      if (other.whole.count(it->first) || other.elements.count(*it)) ++it;
+      else it = elements.erase(it);
+    }
+    for (const auto& element : other.elements) {
+      if (whole.count(element.first)) elements.insert(element);
+    }
+    for (auto it = whole.begin(); it != whole.end();) {
+      if (other.whole.count(*it)) ++it;
+      else it = whole.erase(it);
+    }
+  }
+};
+
+std::string literal_index(const AstNode& index) {
+  if (index.kind != NodeKind::IntLiteral) return {};
+  const auto& text = static_cast<const IntLiteral&>(index).value;
+  auto first = text.find_first_not_of('0');
+  return first == std::string::npos ? "0" : text.substr(first);
+}
+
 class Analyzer {
  public:
   explicit Analyzer(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
@@ -83,7 +109,7 @@ class Analyzer {
   SymbolTable table_;
   ScopeId scope_ = 0;
   std::string return_type_;
-  std::set<SymbolId> initialized_;
+  Initialization initialized_;
 
   void enter(std::size_t begin, std::size_t end) {
     table_.scopes.push_back({scope_, begin, end, {}});
@@ -175,7 +201,7 @@ class Analyzer {
   }
 
   void initialize(SymbolId id) {
-    initialized_.insert(id);
+    initialized_.whole.insert(id);
     table_.symbols[id].initialized = true;
   }
 
@@ -237,13 +263,15 @@ class Analyzer {
     if (binding != table_.bindings.end() && has_value) initialize(binding->second);
   }
 
-  void branch(AstNode& node) {
+  bool branch(AstNode& node) {
     if (node.kind != NodeKind::Block) enter(node.location.offset, node.end_offset);
-    statement(node);
+    bool returns = statement(node);
     if (node.kind != NodeKind::Block) leave();
+    return returns;
   }
 
-  void statement(AstNode& node) {
+  // A returning path cannot reach the next statement.
+  bool statement(AstNode& node) {
     switch (node.kind) {
       case NodeKind::FuncDecl:
         if (scope_) declare(node);
@@ -253,23 +281,24 @@ class Analyzer {
       case NodeKind::VarDecl: variable(node); break;
       case NodeKind::Block: {
         enter(node.location.offset, node.end_offset);
-        for (auto& stmt : static_cast<Block&>(node).statements) statement(*stmt);
+        bool returns = false;
+        for (auto& stmt : static_cast<Block&>(node).statements) {
+          if (statement(*stmt)) returns = true;
+        }
         leave();
-        break;
+        return returns;
       }
       case NodeKind::IfStmt: {
         auto& stmt = static_cast<IfStmt&>(node);
         require(stmt.condition->location, expression(*stmt.condition), "boolean", "if condition");
         auto before = initialized_;
-        branch(*stmt.then_branch);
+        bool then_returns = branch(*stmt.then_branch);
         auto then_state = std::move(initialized_);
         initialized_ = std::move(before);
-        if (stmt.else_branch) branch(*stmt.else_branch);
-        for (auto it = initialized_.begin(); it != initialized_.end();) {
-          if (!then_state.count(*it)) it = initialized_.erase(it);
-          else ++it;
-        }
-        break;
+        bool else_returns = stmt.else_branch && branch(*stmt.else_branch);
+        if (else_returns) initialized_ = std::move(then_state);
+        else if (!then_returns) initialized_.intersect(then_state);
+        return then_returns && else_returns;
       }
       case NodeKind::ForStmt: {
         auto& loop = static_cast<ForStmt&>(node);
@@ -293,7 +322,7 @@ class Analyzer {
         } else {
           require(value ? value->location : node.location, actual, return_type_, "return type");
         }
-        break;
+        return true;
       }
       case NodeKind::PrintStmt:
         for (auto& arg : static_cast<PrintStmt&>(node).args) {
@@ -304,6 +333,7 @@ class Analyzer {
       case NodeKind::ExprStmt: expression(*static_cast<ExprStmt&>(node).expr); break;
       default: expression(node); break;
     }
+    return false;
   }
 
   std::string identifier(Identifier& node, bool read) {
@@ -317,7 +347,7 @@ class Analyzer {
     symbol.references.push_back(node.location);
     if (read) {
       symbol.used = true;
-      if (symbol.kind != SymbolKind::Function && !initialized_.count(*id)) {
+      if (symbol.kind != SymbolKind::Function && !initialized_.whole.count(*id)) {
         diagnostics_.warning(node.location, "use of '" + node.name + "' before initialization");
       }
     }
@@ -327,7 +357,7 @@ class Analyzer {
   std::string binary(BinaryExpr& node) {
     auto left = expression(*node.left);
     bool logical = node.op == "&&" || node.op == "||";
-    std::set<SymbolId> before;
+    Initialization before;
     if (logical) before = initialized_;
     auto right = expression(*node.right);
     if (logical) initialized_ = std::move(before);
@@ -399,13 +429,24 @@ class Analyzer {
       }
       case NodeKind::IndexExpr: {
         auto& index = static_cast<IndexExpr&>(node);
-        auto array = expression(*index.array, read);
+        auto array = expression(*index.array, index.array->kind != NodeKind::Identifier);
         auto type = expression(*index.index);
         bool valid = require(index.index->location, type, "integer", "array index");
         if (array == unknown) return unknown;
         if (array.find("array ") != 0) {
           diagnostics_.error(index.array->location, "cannot index " + array);
           return unknown;
+        }
+        if (read) {
+          auto id = table_.bindings.at(index.array->location.offset);
+          auto& symbol = table_.symbols[id];
+          symbol.used = true;
+          auto key = literal_index(*index.index);
+          if (valid && !initialized_.whole.count(id) &&
+              !initialized_.elements.count({id, key})) {
+            diagnostics_.warning(index.array->location, "use of '" + symbol.name +
+                                "' before initialization");
+          }
         }
         return valid ? array.substr(6) : unknown;
       }
@@ -414,9 +455,14 @@ class Analyzer {
         auto left = target(*assign.left, false);
         auto right = expression(*assign.right);
         if (!require(assign.operator_location, right, left, "assignment")) return unknown;
-        auto& base = assign.left->kind == NodeKind::IndexExpr
-                         ? *static_cast<IndexExpr&>(*assign.left).array : *assign.left;
-        initialize(table_.bindings.at(base.location.offset));
+        auto id = table_.bindings.at(assign.left->location.offset);
+        if (assign.left->kind == NodeKind::IndexExpr) {
+          auto& index = static_cast<IndexExpr&>(*assign.left);
+          auto key = literal_index(*index.index);
+          if (!key.empty()) initialized_.elements.emplace(id, key);
+        } else {
+          initialize(id);
+        }
         return left;
       }
       default: return unknown;

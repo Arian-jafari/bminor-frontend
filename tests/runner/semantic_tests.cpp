@@ -131,6 +131,23 @@ void test_initialization() {
   expect(sample.reports(Severity::Info, "unused variable 'unused'"), "unused info");
   expect(sample.reports(Severity::Warning, "'y' before initialization"), "conditional write");
   expect(!sample.reports(Severity::Warning, "'x' before initialization"), "both branches assign");
+
+  Sample early_return(R"(f: function integer (flag: boolean) = {
+  x: integer;
+  if (flag) { return 1; } else x = 2;
+  return x;
+})");
+  expect(early_return.diagnostics.all().empty(), "only paths reaching the read matter");
+
+  Sample elements(R"(f: function integer (flag: boolean) = {
+  a: array [2] integer;
+  if (flag) a[0] = 1; else a[0] = 2;
+  print a[0];
+  return a[1];
+})");
+  expect(elements.diagnostics.all().size() == 1 &&
+         elements.reports(Severity::Warning, "'a' before initialization") &&
+         elements.diagnostics.all().front().location.line == 5, "element-specific initialization");
 }
 
 void test_completion() {

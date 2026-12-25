@@ -46,10 +46,12 @@ are outside the current checks. The grammar supports one-dimensional arrays.
 
 Parameters start initialized. The analyzer tracks successful initializers
 and assignments in each function. After an if statement, a value counts as
-initialized when both paths initialize it. The analysis assumes a loop may
+initialized when every path reaching the next statement initializes it.
+The analysis assumes a loop may
 execute zero times and a short-circuit expression may skip its right operand.
-Reads before initialization produce warnings. The analysis tracks an array
-as a single variable, so writing one element marks the array initialized.
+Reads before initialization produce warnings. An array initializer covers
+the whole array. A write to a literal index initializes that element only.
+For computed indices the analyzer requires whole-array initialization.
 It does not infer effects across calls or prove that every path returns.
 
 ## CLI queries
