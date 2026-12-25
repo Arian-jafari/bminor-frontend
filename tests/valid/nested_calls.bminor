@@ -1,0 +1,8 @@
+add: function integer (a: integer, b: integer) = {
+  return a + b;
+}
+
+main: function integer () = {
+  print add(add(1, 2), add(3, 4)), "\n";
+  return 0;
+}

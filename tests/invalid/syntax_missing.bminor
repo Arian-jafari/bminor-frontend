@@ -1,0 +1,7 @@
+x: integer = ;
+f: function integer (a: integer = {
+  return 1;
+}
+main: function integer () = {
+  return 0;
+}

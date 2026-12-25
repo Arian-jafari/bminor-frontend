@@ -1,0 +1,11 @@
+main: function integer () = {
+  x: integer = 1;
+  y: integer = 2;
+  b: boolean = true;
+  x = (((x + y) * y) / y) % y;
+  x = x ^ 2;
+  b = !b && (x < y) || (x >= y) && (x == y) || (x != y) || (x <= y) || (x > y);
+  x++;
+  x--;
+  return x;
+}

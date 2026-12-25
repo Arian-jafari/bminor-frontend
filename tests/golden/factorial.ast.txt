@@ -1,0 +1,41 @@
+Program
+  FuncDecl name=factorial
+    return_type:
+    TypeSpec integer
+    params:
+    Param name=n
+      TypeSpec integer
+    body:
+    Block
+      IfStmt
+        cond:
+        BinaryExpr op=<=
+          Identifier n
+          IntLiteral 1
+        then:
+        Block
+          ReturnStmt
+            IntLiteral 1
+        else:
+        Block
+          ReturnStmt
+            BinaryExpr op=*
+              Identifier n
+              CallExpr
+                Identifier factorial
+                BinaryExpr op=-
+                  Identifier n
+                  IntLiteral 1
+  FuncDecl name=main
+    return_type:
+    TypeSpec integer
+    params:
+    body:
+    Block
+      PrintStmt
+        CallExpr
+          Identifier factorial
+          IntLiteral 5
+        StringLiteral "\n"
+      ReturnStmt
+        IntLiteral 0
